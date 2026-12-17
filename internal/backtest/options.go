@@ -120,7 +120,33 @@ func SignalNames() []string {
 // RunCombinations runs every non-empty built-in signal subset and returns the
 // highest-Sharpe results. A non-positive top value uses the default of ten.
 func RunCombinations(candles []Candle, base Params, top int) ([]Result, error) {
-	names := SignalNames()
+	base = base.Normalized()
+	// Each combination replaces base.Signals, so validate the shared fields once
+	// with Signals cleared, matching Run's per-combination validation.
+	validation := base
+	validation.Signals = nil
+	if err := validation.Validate(); err != nil {
+		return nil, err
+	}
+
+	available := AllSignals()
+	names := make([]string, 0, len(available))
+	seriesCache := make(map[string][]SignalValue, len(available))
+	cachedSignals := make(map[string]SignalFunc, len(available))
+	for name, signal := range available {
+		names = append(names, name)
+		name, signal := name, signal
+		cachedSignals[name] = func(candles []Candle) []SignalValue {
+			if series, ok := seriesCache[name]; ok {
+				return series
+			}
+			series := signal(candles)
+			seriesCache[name] = series
+			return series
+		}
+	}
+	sort.Strings(names)
+
 	results := make([]Result, 0, (1<<len(names))-1)
 	for mask := 1; mask < 1<<len(names); mask++ {
 		params := base
@@ -130,7 +156,7 @@ func RunCombinations(candles []Candle, base Params, top int) ([]Result, error) {
 				params.Signals = append(params.Signals, name)
 			}
 		}
-		result, err := Run(candles, params)
+		result, err := runWithSignalSet(candles, params, cachedSignals)
 		if err != nil {
 			return nil, err
 		}
